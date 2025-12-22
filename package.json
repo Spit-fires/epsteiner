@@ -30,6 +30,14 @@
   ],
   "author": "",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/maratgaliev/epsteiner.git"
+  },
+  "bugs": {
+    "url": "https://github.com/maratgaliev/epsteiner/issues"
+  },
+  "homepage": "https://github.com/maratgaliev/epsteiner#readme",
   "dependencies": {
     "commander": "^12.0.0",
     "docx": "^8.5.0",
