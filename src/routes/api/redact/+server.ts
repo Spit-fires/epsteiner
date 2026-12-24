@@ -84,12 +84,13 @@ export const POST: RequestHandler = async ({ request }) => {
   }
 
   if (new URL(request.url).searchParams.get('preview') === '1') {
-    const previewText = extension === '.docx'
-      ? await extractDocxText(output)
-      : output.toString('utf-8');
-    return new Response(previewText, {
+    const responseBody = new ArrayBuffer(output.byteLength);
+    new Uint8Array(responseBody).set(output);
+    return new Response(extension === '.docx' ? responseBody : output.toString('utf-8'), {
       headers: {
-        'content-type': 'text/plain; charset=utf-8',
+        'content-type': extension === '.docx'
+          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          : 'text/plain; charset=utf-8',
         'x-epsteiner-preview-format': extension.slice(1),
         'cache-control': 'no-store',
       },

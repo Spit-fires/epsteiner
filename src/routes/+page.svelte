@@ -7,14 +7,18 @@
 </svelte:head>
 
 <script lang="ts">
+  import { tick } from 'svelte';
+
   let previewText = $state<string | null>(null);
   let previewFormat = $state('txt');
+  let docxPreviewContainer = $state<HTMLDivElement | undefined>();
   let feedback = $state('');
   let feedbackIsError = $state(false);
   let busy = $state(false);
 
   function invalidatePreview(_event: Event) {
     previewText = null;
+    docxPreviewContainer?.replaceChildren();
     feedback = '';
   }
 
@@ -53,10 +57,21 @@
       }
 
       if (isPreview) {
-        previewText = await response.text();
-        const fileInput = form.elements.namedItem('file');
-        const selectedFile = fileInput instanceof HTMLInputElement ? fileInput.files?.[0] : undefined;
-        previewFormat = selectedFile?.name.toLowerCase().endsWith('.docx') ? 'docx' : 'txt';
+        previewFormat = response.headers.get('x-epsteiner-preview-format') === 'docx' ? 'docx' : 'txt';
+        if (previewFormat === 'docx') {
+          const blob = await response.blob();
+          previewText = '';
+          await tick();
+          if (!docxPreviewContainer) throw new Error('DOCX preview area is unavailable.');
+          docxPreviewContainer.replaceChildren();
+          const { renderAsync } = await import('docx-preview');
+          await renderAsync(await blob.arrayBuffer(), docxPreviewContainer, docxPreviewContainer, {
+            ignoreHeight: true,
+            renderAltChunks: false,
+          });
+        } else {
+          previewText = await response.text();
+        }
         feedback = 'Preview is ready.';
       } else {
         const blob = await response.blob();
@@ -200,9 +215,11 @@
             </div>
             <span class="format-tag">{previewFormat.toUpperCase()} PREVIEW</span>
           </div>
-          <pre>{previewText}</pre>
           {#if previewFormat === 'docx'}
-            <p class="field-hint">Text-only preview. The downloaded Word file keeps its original layout and formatting.</p>
+            <div class="docx-preview" bind:this={docxPreviewContainer}></div>
+            <p class="field-hint">The downloaded Word file retains its original layout and formatting.</p>
+          {:else}
+            <pre>{previewText}</pre>
           {/if}
         </section>
       {/if}

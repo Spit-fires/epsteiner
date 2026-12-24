@@ -77,6 +77,8 @@ button span { margin-left: 18px; font-size: 17px; }
 .preview-heading .eyebrow { margin-bottom: 7px; }
 .preview h3 { margin: 0; font: 500 18px 'Space Grotesk', sans-serif; }
 .preview pre { max-height: 460px; margin: 0 0 14px; overflow: auto; color: #e8e9e1; font: 13px/1.7 'DM Mono', monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.docx-preview { max-height: 600px; overflow: auto; background: #4c4e49; }
+.docx-preview .docx-wrapper { padding: 16px; }
 .preview .field-hint { margin-bottom: 0; }
 footer { min-height: 68px; margin-top: 25px; border-top: 1px solid var(--line); border-bottom: 0; color: var(--muted); font-size: 9px; letter-spacing: .1em; }
 footer a { color: #b6b9af; text-decoration: none; letter-spacing: 0; }
