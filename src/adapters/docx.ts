@@ -3,6 +3,16 @@ import { RedactionOptions } from '../core/types';
 import { Redactor } from '../core/redactor';
 import { generateOutputPath } from './txt';
 
+interface TextNodeRange {
+  start: number;
+  end: number;
+  output: string;
+}
+
+interface ParagraphRanges {
+  nodes: TextNodeRange[];
+}
+
 export async function redactDocx(inputPath: string, options: Partial<RedactionOptions> = {}): Promise<string> {
   const buffer = await fs.readFile(inputPath);
   const redactedBuffer = await redactDocxBuffer(buffer, options);
@@ -24,10 +34,7 @@ export async function redactDocxBuffer(
 
   const documentXml = await documentFile.async('string');
   const redactor = new Redactor(options);
-  const redactedXml = documentXml.replace(
-    /<w:p\b[^>]*>[\s\S]*?<\/w:p>/g,
-    paragraph => redactParagraph(paragraph, redactor),
-  );
+  const redactedXml = redactDocumentXml(documentXml, redactor);
   zip.file('word/document.xml', redactedXml);
 
   return zip.generateAsync({ type: 'nodebuffer' });
@@ -50,47 +57,72 @@ export async function extractDocxText(buffer: Buffer): Promise<string> {
     .join('\n');
 }
 
-function redactParagraph(paragraph: string, redactor: Redactor): string {
-  const nodes: Array<{ start: number; end: number; output: string }> = [];
+function redactDocumentXml(documentXml: string, redactor: Redactor): string {
+  const paragraphs: ParagraphRanges[] = [];
   let originalText = '';
+  let paragraphIndex = 0;
 
-  const withPlaceholders = paragraph.replace(
-    /(<w:t\b[^>]*>)([\s\S]*?)(<\/w:t>)/g,
-    (_match, openingTag: string, encodedText: string, closingTag: string) => {
+  for (const match of documentXml.matchAll(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g)) {
+    if (paragraphIndex++ > 0) {
+      originalText += '\n';
+    }
+
+    const paragraph: ParagraphRanges = { nodes: [] };
+    match[0].replace(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g, (_textNode, encodedText: string) => {
       const text = decodeXml(encodedText);
       const start = originalText.length;
       originalText += text;
-      nodes.push({ start, end: originalText.length, output: '' });
-      return `${openingTag}${String(nodes.length - 1)}${closingTag}`;
-    },
-  );
-
-  if (nodes.length === 0 || originalText.length === 0) {
-    return paragraph;
+      paragraph.nodes.push({ start, end: originalText.length, output: '' });
+      return _textNode;
+    });
+    paragraphs.push(paragraph);
   }
 
+  if (paragraphs.length === 0 || originalText.length === 0) {
+    return documentXml;
+  }
+
+  const nodes = paragraphs.flatMap(paragraph => paragraph.nodes);
+  let nodeIndex = 0;
   for (const segment of redactor.redactTextWithRanges(originalText)) {
+    while (nodeIndex < nodes.length && nodes[nodeIndex].end <= segment.start) {
+      nodeIndex++;
+    }
+
     if (segment.text.length === segment.end - segment.start) {
-      for (const node of nodes) {
+      let currentNodeIndex = nodeIndex;
+      let lastNodeIndex = nodeIndex;
+      while (currentNodeIndex < nodes.length && nodes[currentNodeIndex].start < segment.end) {
+        const node = nodes[currentNodeIndex];
         const start = Math.max(node.start, segment.start);
         const end = Math.min(node.end, segment.end);
         if (start < end) {
           node.output += segment.text.slice(start - segment.start, end - segment.start);
+          lastNodeIndex = currentNodeIndex;
         }
+        currentNodeIndex++;
       }
+      nodeIndex = lastNodeIndex;
     } else {
-      const node = nodes.find(({ start, end }) => start <= segment.start && segment.start < end);
+      const node = nodes[nodeIndex];
       if (node) {
         node.output += segment.text;
       }
     }
   }
 
-  return withPlaceholders.replace(
-    /(<w:t\b[^>]*>)(\d+)(<\/w:t>)/g,
-    (_match, openingTag: string, index: string, closingTag: string) =>
-      `${openingTag}${encodeXml(nodes[Number(index)].output)}${closingTag}`,
-  );
+  let paragraphRangeIndex = 0;
+  return documentXml.replace(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g, paragraphXml => {
+    const ranges = paragraphs[paragraphRangeIndex++];
+    let textNodeIndex = 0;
+    return paragraphXml.replace(
+      /(<w:t\b[^>]*>)[\s\S]*?(<\/w:t>)/g,
+      (_textNode, openingTag: string, closingTag: string) => {
+        const text = ranges.nodes[textNodeIndex++].output;
+        return `${openingTag}${encodeXml(text)}${closingTag}`;
+      },
+    );
+  });
 }
 
 function decodeXml(text: string): string {
