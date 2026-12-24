@@ -1,16 +1,20 @@
 {
   "name": "epsteiner",
   "version": "1.0.0",
-  "description": "Over-redact text and Word documents in government classified-document style",
+  "description": "A SvelteKit web app and TypeScript library for redacting text and Word documents",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
     "epsteiner": "dist/cli.js"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "npm run build:lib && npm run check && vite build",
+    "build:lib": "tsc -p tsconfig.lib.json",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "dev": "vite dev",
+    "preview": "vite preview",
     "test": "jest",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build:lib"
   },
   "keywords": [
     "redaction",
@@ -45,14 +49,20 @@
     "seedrandom": "^3.0.5"
   },
   "devDependencies": {
+    "@sveltejs/adapter-vercel": "^6.3.5",
+    "@sveltejs/kit": "^2.70.4",
+    "@sveltejs/vite-plugin-svelte": "^6.2.4",
+    "@types/jest": "^29.5.11",
     "@types/node": "^20.11.0",
     "@types/seedrandom": "^3.0.8",
-    "typescript": "^5.3.3",
     "jest": "^29.7.0",
-    "@types/jest": "^29.5.11",
-    "ts-jest": "^29.1.1"
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
+    "ts-jest": "^29.1.1",
+    "typescript": "^5.3.3",
+    "vite": "^7.3.8"
   },
   "engines": {
-    "node": ">=16.0.0"
+    "node": ">=20.19.0"
   }
 }
