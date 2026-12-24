@@ -25,6 +25,8 @@ export interface TextSegment {
 export interface WordToken {
   word: string;
   index: number;
+  start: number;
+  end: number;
   isWhitespace: boolean;
   isPunctuation: boolean;
 }

@@ -1,8 +1,6 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { json } from '@sveltejs/kit';
-import { redact } from '../../../index';
+import { extractDocxText, redactDocxBuffer } from '../../../adapters/docx';
 import { Redactor } from '../../../core/redactor';
 import type { MaskType, RedactionMode } from '../../../core/types';
 import type { RequestHandler } from './$types';
@@ -66,27 +64,37 @@ export const POST: RequestHandler = async ({ request }) => {
 
   let output: Buffer;
   let filename: string;
+  let extension = '.txt';
   if (file) {
-    const extension = path.extname(file.name).toLowerCase();
+    extension = path.extname(file.name).toLowerCase();
     if (extension !== '.txt' && extension !== '.docx') {
       return json({ error: 'Only TXT and DOCX files are supported.' }, { status: 400 });
     }
 
     const safeName = path.basename(file.name).replace(/[^\w.-]/g, '_');
     filename = `${path.parse(safeName).name}.redacted${extension}`;
-    const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'epsteiner-'));
-    const inputPath = path.join(tempDirectory, `input${extension}`);
-    try {
-      await writeFile(inputPath, Buffer.from(await file.arrayBuffer()));
-      const outputPath = await redact(inputPath, options);
-      output = await readFile(outputPath);
-    } finally {
-      await rm(tempDirectory, { recursive: true, force: true });
-    }
+    const content = Buffer.from(await file.arrayBuffer());
+    output = extension === '.docx'
+      ? await redactDocxBuffer(content, options)
+      : Buffer.from(new Redactor(options).redactText(content.toString('utf-8')).map(segment => segment.text).join(''));
   } else {
     const redactor = new Redactor(options);
     output = Buffer.from(redactor.redactText(pastedText as string).map(segment => segment.text).join(''));
     filename = 'redacted.txt';
+  }
+
+  if (new URL(request.url).searchParams.get('preview') === '1') {
+    const responseBody = new ArrayBuffer(output.byteLength);
+    new Uint8Array(responseBody).set(output);
+    return new Response(extension === '.docx' ? responseBody : output.toString('utf-8'), {
+      headers: {
+        'content-type': extension === '.docx'
+          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          : 'text/plain; charset=utf-8',
+        'x-epsteiner-preview-format': extension.slice(1),
+        'cache-control': 'no-store',
+      },
+    });
   }
 
   const contentType = filename.endsWith('.docx')

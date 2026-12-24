@@ -6,6 +6,94 @@
   />
 </svelte:head>
 
+<script lang="ts">
+  import { tick } from 'svelte';
+
+  let previewText = $state<string | null>(null);
+  let previewFormat = $state('txt');
+  let docxPreviewContainer = $state<HTMLDivElement | undefined>();
+  let feedback = $state('');
+  let feedbackIsError = $state(false);
+  let busy = $state(false);
+
+  function invalidatePreview(_event: Event) {
+    previewText = null;
+    docxPreviewContainer?.replaceChildren();
+    feedback = '';
+  }
+
+  async function handleSubmit(event: SubmitEvent) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!(form instanceof HTMLFormElement)) return;
+
+    const intent = (event.submitter as HTMLButtonElement | null)?.value ?? 'preview';
+    const isPreview = intent === 'preview';
+    const seedInput = form.elements.namedItem('seed');
+    if (isPreview && seedInput instanceof HTMLInputElement && !seedInput.value) {
+      seedInput.value = crypto.randomUUID();
+    }
+
+    busy = true;
+    feedback = '';
+    feedbackIsError = false;
+
+    try {
+      const response = await fetch(isPreview ? `${form.action}?preview=1` : form.action, {
+        method: form.method,
+        body: new FormData(form),
+      });
+
+      if (!response.ok) {
+        const responseText = await response.text();
+        try {
+          const result = JSON.parse(responseText) as { error?: unknown };
+          feedback = typeof result.error === 'string' ? result.error : `Request failed (${response.status}).`;
+        } catch {
+          feedback = responseText || `Request failed (${response.status}).`;
+        }
+        feedbackIsError = true;
+        return;
+      }
+
+      if (isPreview) {
+        previewFormat = response.headers.get('x-epsteiner-preview-format') === 'docx' ? 'docx' : 'txt';
+        if (previewFormat === 'docx') {
+          const blob = await response.blob();
+          previewText = '';
+          await tick();
+          if (!docxPreviewContainer) throw new Error('DOCX preview area is unavailable.');
+          docxPreviewContainer.replaceChildren();
+          const { renderAsync } = await import('docx-preview');
+          await renderAsync(await blob.arrayBuffer(), docxPreviewContainer, docxPreviewContainer, {
+            ignoreHeight: true,
+            renderAltChunks: false,
+          });
+        } else {
+          previewText = await response.text();
+        }
+        feedback = 'Preview is ready.';
+      } else {
+        const blob = await response.blob();
+        const filename = response.headers.get('content-disposition')?.match(/filename="([^"]+)"/i)?.[1]
+          ?? 'redacted.txt';
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        feedback = `Download started: ${filename}`;
+      }
+    } catch (error) {
+      feedback = error instanceof Error ? `Unable to complete the request: ${error.message}` : 'Unable to complete the request.';
+      feedbackIsError = true;
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
 <main>
   <header class="topbar">
     <a class="wordmark" href="/" aria-label="Epsteiner home">
@@ -33,7 +121,13 @@
       <span class="format-tag">TXT <span>·</span> DOCX</span>
     </div>
 
-    <form action="/api/redact" method="POST" enctype="multipart/form-data">
+    <form
+      action="/api/redact"
+      method="POST"
+      enctype="multipart/form-data"
+      onsubmit={handleSubmit}
+      oninput={invalidatePreview}
+    >
       <div class="source-grid">
         <label class="field source-field" for="text">
           <span class="field-label">Paste text <span class="optional">OPTIONAL</span></span>
@@ -98,8 +192,37 @@
 
       <div class="form-footer">
         <p>For privacy, your source document is only processed to create the download.</p>
-        <button type="submit">Redact document <span aria-hidden="true">↗</span></button>
+        <div class="actions">
+          <button type="submit" name="intent" value="preview" disabled={busy}>
+            {busy ? 'Working…' : 'Preview redaction'}
+          </button>
+          <button class="secondary" type="submit" name="intent" value="download" disabled={busy}>
+            Download result <span aria-hidden="true">↓</span>
+          </button>
+        </div>
       </div>
+
+      <p class={feedbackIsError ? 'feedback error' : 'feedback'} role={feedbackIsError ? 'alert' : 'status'} aria-live="polite">
+        {feedback}
+      </p>
+
+      {#if previewText !== null}
+        <section class="preview" aria-labelledby="preview-title">
+          <div class="preview-heading">
+            <div>
+              <p class="eyebrow">OUTPUT CHECK</p>
+              <h3 id="preview-title">Redacted preview</h3>
+            </div>
+            <span class="format-tag">{previewFormat.toUpperCase()} PREVIEW</span>
+          </div>
+          {#if previewFormat === 'docx'}
+            <div class="docx-preview" bind:this={docxPreviewContainer}></div>
+            <p class="field-hint">The downloaded Word file retains its original layout and formatting.</p>
+          {:else}
+            <pre>{previewText}</pre>
+          {/if}
+        </section>
+      {/if}
     </form>
   </section>
 

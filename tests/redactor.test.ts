@@ -40,6 +40,21 @@ describe('Redactor', () => {
       expect(redactedCount).toBeCloseTo(words.length * 0.5, 1);
     });
 
+    describe('source ranges', () => {
+      it('keeps source offsets when replacement masks change text length', () => {
+        const text = 'private note';
+        const segments = new Redactor({
+          seed: 'range-test',
+          ratio: 1,
+          mask: '[REDACTED]',
+        }).redactTextWithRanges(text);
+
+        expect(segments.map(segment => text.slice(segment.start, segment.end)).join('')).toBe(text);
+        expect(segments.filter(segment => segment.isRedacted).map(segment => segment.text))
+          .toEqual(['[REDACTED]', '[REDACTED]']);
+      });
+    });
+
     it('should respect keepWords option', () => {
       const text = 'one two three four five six seven eight nine ten';
       const keepWords = 3;
