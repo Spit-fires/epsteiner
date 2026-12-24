@@ -1,115 +1,114 @@
 import * as fs from 'fs/promises';
-import * as path from 'path';
-import { Document, Packer, Paragraph, TextRun } from 'docx';
-import { Redactor } from '../core/redactor';
 import { RedactionOptions } from '../core/types';
+import { Redactor } from '../core/redactor';
 import { generateOutputPath } from './txt';
-
-interface ParsedDocument {
-  paragraphs: ParsedParagraph[];
-}
-
-interface ParsedParagraph {
-  runs: ParsedRun[];
-}
-
-interface ParsedRun {
-  text: string;
-  properties: any;
-}
 
 export async function redactDocx(inputPath: string, options: Partial<RedactionOptions> = {}): Promise<string> {
   const buffer = await fs.readFile(inputPath);
-
-  const parsedDoc = await parseDocx(buffer);
-
-  const redactor = new Redactor(options);
-
-  const redactedParagraphs = parsedDoc.paragraphs.map(para => {
-    const fullText = para.runs.map(r => r.text).join('');
-
-    if (fullText.trim().length === 0) {
-      return new Paragraph({
-        children: para.runs.map(r => new TextRun({ text: r.text, ...r.properties })),
-      });
-    }
-
-    const segments = redactor.redactText(fullText);
-
-    let charIndex = 0;
-    const newRuns: TextRun[] = [];
-
-    for (const segment of segments) {
-      const segmentEnd = charIndex + segment.text.length;
-      let currentRunIndex = 0;
-      let currentRunCharIndex = 0;
-
-      for (let i = 0; i < para.runs.length; i++) {
-        const runLength = para.runs[i].text.length;
-        if (currentRunCharIndex + runLength > charIndex) {
-          currentRunIndex = i;
-          break;
-        }
-        currentRunCharIndex += runLength;
-      }
-
-      const baseProperties = para.runs[currentRunIndex]?.properties || {};
-      newRuns.push(new TextRun({ text: segment.text, ...baseProperties }));
-      charIndex = segmentEnd;
-    }
-
-    return new Paragraph({ children: newRuns });
-  });
-
-  const doc = new Document({
-    sections: [{
-      children: redactedParagraphs,
-    }],
-  });
-
-  const outputBuffer = await Packer.toBuffer(doc);
+  const redactedBuffer = await redactDocxBuffer(buffer, options);
   const outputPath = generateOutputPath(inputPath);
-  await fs.writeFile(outputPath, outputBuffer);
-
+  await fs.writeFile(outputPath, redactedBuffer);
   return outputPath;
 }
 
-async function parseDocx(buffer: Buffer): Promise<ParsedDocument> {
+export async function redactDocxBuffer(
+  buffer: Buffer,
+  options: Partial<RedactionOptions> = {},
+): Promise<Buffer> {
   const JSZip = (await import('jszip')).default;
   const zip = await JSZip.loadAsync(buffer);
+  const documentFile = zip.file('word/document.xml');
+  if (!documentFile) {
+    throw new Error('Invalid DOCX file: missing document.xml');
+  }
 
+  const documentXml = await documentFile.async('string');
+  const redactor = new Redactor(options);
+  const redactedXml = documentXml.replace(
+    /<w:p\b[^>]*>[\s\S]*?<\/w:p>/g,
+    paragraph => redactParagraph(paragraph, redactor),
+  );
+  zip.file('word/document.xml', redactedXml);
+
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+export async function extractDocxText(buffer: Buffer): Promise<string> {
+  const JSZip = (await import('jszip')).default;
+  const zip = await JSZip.loadAsync(buffer);
   const documentXml = await zip.file('word/document.xml')?.async('string');
   if (!documentXml) {
     throw new Error('Invalid DOCX file: missing document.xml');
   }
 
-  const paragraphs: ParsedParagraph[] = [];
-  const paragraphMatches = documentXml.matchAll(/<w:p[^>]*>(.*?)<\/w:p>/gs);
+  return [...documentXml.matchAll(/<w:p\b[^>]*>([\s\S]*?)<\/w:p>/g)]
+    .map(paragraph =>
+      [...paragraph[1].matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g)]
+        .map(textNode => decodeXml(textNode[1]))
+        .join(''),
+    )
+    .join('\n');
+}
 
-  for (const paraMatch of paragraphMatches) {
-    const paraContent = paraMatch[1];
-    const runs: ParsedRun[] = [];
+function redactParagraph(paragraph: string, redactor: Redactor): string {
+  const nodes: Array<{ start: number; end: number; output: string }> = [];
+  let originalText = '';
 
-    const runMatches = paraContent.matchAll(/<w:r[^>]*>(.*?)<\/w:r>/gs);
+  const withPlaceholders = paragraph.replace(
+    /(<w:t\b[^>]*>)([\s\S]*?)(<\/w:t>)/g,
+    (_match, openingTag: string, encodedText: string, closingTag: string) => {
+      const text = decodeXml(encodedText);
+      const start = originalText.length;
+      originalText += text;
+      nodes.push({ start, end: originalText.length, output: '' });
+      return `${openingTag}${String(nodes.length - 1)}${closingTag}`;
+    },
+  );
 
-    for (const runMatch of runMatches) {
-      const runContent = runMatch[1];
-      const textMatches = runContent.matchAll(/<w:t[^>]*>(.*?)<\/w:t>/gs);
-
-      for (const textMatch of textMatches) {
-        const text = textMatch[1]
-          .replace(/&lt;/g, '<')
-          .replace(/&gt;/g, '>')
-          .replace(/&amp;/g, '&')
-          .replace(/&quot;/g, '"')
-          .replace(/&apos;/g, "'");
-
-        runs.push({ text, properties: {} });
-      }
-    }
-
-    paragraphs.push({ runs });
+  if (nodes.length === 0 || originalText.length === 0) {
+    return paragraph;
   }
 
-  return { paragraphs };
+  for (const segment of redactor.redactTextWithRanges(originalText)) {
+    if (segment.text.length === segment.end - segment.start) {
+      for (const node of nodes) {
+        const start = Math.max(node.start, segment.start);
+        const end = Math.min(node.end, segment.end);
+        if (start < end) {
+          node.output += segment.text.slice(start - segment.start, end - segment.start);
+        }
+      }
+    } else {
+      const node = nodes.find(({ start, end }) => start <= segment.start && segment.start < end);
+      if (node) {
+        node.output += segment.text;
+      }
+    }
+  }
+
+  return withPlaceholders.replace(
+    /(<w:t\b[^>]*>)(\d+)(<\/w:t>)/g,
+    (_match, openingTag: string, index: string, closingTag: string) =>
+      `${openingTag}${encodeXml(nodes[Number(index)].output)}${closingTag}`,
+  );
+}
+
+function decodeXml(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|lt|gt|amp|quot|apos);/gi, entity => {
+    const value = entity.slice(1, -1);
+    if (value === 'lt') return '<';
+    if (value === 'gt') return '>';
+    if (value === 'amp') return '&';
+    if (value === 'quot') return '"';
+    if (value === 'apos') return "'";
+    if (value.startsWith('#x')) return String.fromCodePoint(Number.parseInt(value.slice(2), 16));
+    return String.fromCodePoint(Number.parseInt(value.slice(1), 10));
+  });
+}
+
+function encodeXml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }

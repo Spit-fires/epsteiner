@@ -6,6 +6,79 @@
   />
 </svelte:head>
 
+<script lang="ts">
+  let previewText = $state<string | null>(null);
+  let previewFormat = $state('txt');
+  let feedback = $state('');
+  let feedbackIsError = $state(false);
+  let busy = $state(false);
+
+  function invalidatePreview(_event: Event) {
+    previewText = null;
+    feedback = '';
+  }
+
+  async function handleSubmit(event: SubmitEvent) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!(form instanceof HTMLFormElement)) return;
+
+    const intent = (event.submitter as HTMLButtonElement | null)?.value ?? 'preview';
+    const isPreview = intent === 'preview';
+    const seedInput = form.elements.namedItem('seed');
+    if (isPreview && seedInput instanceof HTMLInputElement && !seedInput.value) {
+      seedInput.value = crypto.randomUUID();
+    }
+
+    busy = true;
+    feedback = '';
+    feedbackIsError = false;
+
+    try {
+      const response = await fetch(isPreview ? `${form.action}?preview=1` : form.action, {
+        method: form.method,
+        body: new FormData(form),
+      });
+
+      if (!response.ok) {
+        const responseText = await response.text();
+        try {
+          const result = JSON.parse(responseText) as { error?: unknown };
+          feedback = typeof result.error === 'string' ? result.error : `Request failed (${response.status}).`;
+        } catch {
+          feedback = responseText || `Request failed (${response.status}).`;
+        }
+        feedbackIsError = true;
+        return;
+      }
+
+      if (isPreview) {
+        previewText = await response.text();
+        const fileInput = form.elements.namedItem('file');
+        const selectedFile = fileInput instanceof HTMLInputElement ? fileInput.files?.[0] : undefined;
+        previewFormat = selectedFile?.name.toLowerCase().endsWith('.docx') ? 'docx' : 'txt';
+        feedback = 'Preview is ready.';
+      } else {
+        const blob = await response.blob();
+        const filename = response.headers.get('content-disposition')?.match(/filename="([^"]+)"/i)?.[1]
+          ?? 'redacted.txt';
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        feedback = `Download started: ${filename}`;
+      }
+    } catch (error) {
+      feedback = error instanceof Error ? `Unable to complete the request: ${error.message}` : 'Unable to complete the request.';
+      feedbackIsError = true;
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
 <main>
   <header class="topbar">
     <a class="wordmark" href="/" aria-label="Epsteiner home">
@@ -33,7 +106,13 @@
       <span class="format-tag">TXT <span>·</span> DOCX</span>
     </div>
 
-    <form action="/api/redact" method="POST" enctype="multipart/form-data">
+    <form
+      action="/api/redact"
+      method="POST"
+      enctype="multipart/form-data"
+      onsubmit={handleSubmit}
+      oninput={invalidatePreview}
+    >
       <div class="source-grid">
         <label class="field source-field" for="text">
           <span class="field-label">Paste text <span class="optional">OPTIONAL</span></span>
@@ -98,8 +177,35 @@
 
       <div class="form-footer">
         <p>For privacy, your source document is only processed to create the download.</p>
-        <button type="submit">Redact document <span aria-hidden="true">↗</span></button>
+        <div class="actions">
+          <button type="submit" name="intent" value="preview" disabled={busy}>
+            {busy ? 'Working…' : 'Preview redaction'}
+          </button>
+          <button class="secondary" type="submit" name="intent" value="download" disabled={busy}>
+            Download result <span aria-hidden="true">↓</span>
+          </button>
+        </div>
       </div>
+
+      <p class={feedbackIsError ? 'feedback error' : 'feedback'} role={feedbackIsError ? 'alert' : 'status'} aria-live="polite">
+        {feedback}
+      </p>
+
+      {#if previewText !== null}
+        <section class="preview" aria-labelledby="preview-title">
+          <div class="preview-heading">
+            <div>
+              <p class="eyebrow">OUTPUT CHECK</p>
+              <h3 id="preview-title">Redacted preview</h3>
+            </div>
+            <span class="format-tag">{previewFormat.toUpperCase()} PREVIEW</span>
+          </div>
+          <pre>{previewText}</pre>
+          {#if previewFormat === 'docx'}
+            <p class="field-hint">Text-only preview. The downloaded Word file keeps its original layout and formatting.</p>
+          {/if}
+        </section>
+      {/if}
     </form>
   </section>
 

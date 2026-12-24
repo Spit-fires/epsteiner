@@ -11,6 +11,13 @@ export class Redactor {
   }
 
   redactText(text: string): TextSegment[] {
+    return this.redactTextWithRanges(text).map(({ text: segmentText, isRedacted }) => ({
+      text: segmentText,
+      isRedacted,
+    }));
+  }
+
+  redactTextWithRanges(text: string): Array<TextSegment & { start: number; end: number }> {
     const tokens = this.tokenize(text);
     const contentTokens = tokens.filter(t => !t.isWhitespace && !t.isPunctuation);
 
@@ -34,6 +41,8 @@ export class Redactor {
       tokens.push({
         word,
         index: index++,
+        start: match.index,
+        end: match.index + word.length,
         isWhitespace,
         isPunctuation,
       });
@@ -58,7 +67,10 @@ export class Redactor {
     return this.rng.sample(indices, targetRedact);
   }
 
-  private buildSegments(tokens: WordToken[], redactedSet: Set<number>): TextSegment[] {
+  private buildSegments(
+    tokens: WordToken[],
+    redactedSet: Set<number>,
+  ): Array<TextSegment & { start: number; end: number }> {
     if (this.config.mode === 'word') {
       return this.buildWordSegments(tokens, redactedSet);
     } else {
@@ -66,17 +78,22 @@ export class Redactor {
     }
   }
 
-  private buildWordSegments(tokens: WordToken[], redactedSet: Set<number>): TextSegment[] {
-    const segments: TextSegment[] = [];
+  private buildWordSegments(
+    tokens: WordToken[],
+    redactedSet: Set<number>,
+  ): Array<TextSegment & { start: number; end: number }> {
+    const segments: Array<TextSegment & { start: number; end: number }> = [];
 
     for (const token of tokens) {
       if (token.isWhitespace || token.isPunctuation) {
-        segments.push({ text: token.word, isRedacted: false });
+        segments.push({ text: token.word, isRedacted: false, start: token.start, end: token.end });
       } else {
         const isRedacted = redactedSet.has(token.index);
         segments.push({
           text: isRedacted ? this.maskWord(token.word) : token.word,
           isRedacted,
+          start: token.start,
+          end: token.end,
         });
       }
     }
@@ -84,9 +101,12 @@ export class Redactor {
     return segments;
   }
 
-  private buildSpanSegments(tokens: WordToken[], redactedSet: Set<number>): TextSegment[] {
-    const segments: TextSegment[] = [];
-    let currentSegment: { text: string; isRedacted: boolean } | null = null;
+  private buildSpanSegments(
+    tokens: WordToken[],
+    redactedSet: Set<number>,
+  ): Array<TextSegment & { start: number; end: number }> {
+    const segments: Array<TextSegment & { start: number; end: number }> = [];
+    let currentSegment: (TextSegment & { start: number; end: number }) | null = null;
 
     for (const token of tokens) {
       const isRedacted = redactedSet.has(token.index);
@@ -97,12 +117,13 @@ export class Redactor {
           : token.word;
 
       if (currentSegment === null) {
-        currentSegment = { text, isRedacted };
+        currentSegment = { text, isRedacted, start: token.start, end: token.end };
       } else if (currentSegment.isRedacted === isRedacted) {
         currentSegment.text += text;
+        currentSegment.end = token.end;
       } else {
         segments.push(currentSegment);
-        currentSegment = { text, isRedacted };
+        currentSegment = { text, isRedacted, start: token.start, end: token.end };
       }
     }
 

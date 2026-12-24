@@ -17,7 +17,7 @@ For a production build:
 npm run build
 ```
 
-The web interface accepts pasted text or a `.txt` / `.docx` upload (up to 4 MB). Redaction happens in the server request; source documents are not saved after the response.
+The web interface accepts pasted text or a `.txt` / `.docx` upload (up to 4 MB), shows an on-page preview, and downloads the redacted result. DOCX redaction preserves the original document structure and formatting. Redaction happens in the server request; source documents are not saved after the response.
 
 ## Library
 
