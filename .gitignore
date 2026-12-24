@@ -1,5 +1,7 @@
 node_modules/
 dist/
+.svelte-kit/
+.vercel/
 *.log
 .DS_Store
 *.redacted.*

@@ -3,7 +3,7 @@ import { RedactionOptions } from './core/types';
 import { redactTxt } from './adapters/txt';
 import { redactDocx } from './adapters/docx';
 
-export { RedactionOptions, RedactionMode, MaskType } from './core/types';
+export type { RedactionOptions, RedactionMode, MaskType } from './core/types';
 export { Redactor } from './core/redactor';
 
 export async function redact(inputPath: string, options: Partial<RedactionOptions> = {}): Promise<string> {
